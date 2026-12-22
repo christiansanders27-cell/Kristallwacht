@@ -1,0 +1,113 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Zaunmesser">
+<meta name="theme-color" content="#f4c430"><link rel="apple-touch-icon" href="icon.png"><title>Zaunmesser</title>
+<style>
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:#fff;color:#14210f;font:17px/1.45 -apple-system,system-ui,sans-serif}
+header{background:#f4c430;padding:calc(env(safe-area-inset-top,0px) + 14px) 18px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:22px;margin:0}h2{font-size:21px;margin:26px 0 8px}
+#gps{font-size:15px;font-weight:600;text-align:right}
+#map{display:block;width:100%;height:38vh;background:#2f5d2a}
+main{max-width:640px;margin:auto;padding:16px 18px calc(env(safe-area-inset-bottom,0px) + 28px)}
+.big{font-size:60px;font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums}
+p{margin:6px 0 12px}.msg{background:#fff2c2;padding:10px 12px;border-radius:10px}
+button{font:inherit;font-weight:700;min-height:56px;width:100%;border:0;border-radius:14px;padding:10px 14px;background:#e6ebe2;color:#14210f;margin-top:10px}
+button.m{background:#214a1d;color:#fff;font-size:20px;min-height:66px}
+button:focus-visible{outline:3px solid #14210f;outline-offset:2px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #d5dccf}
+.row b{font-size:21px;text-align:right;font-variant-numeric:tabular-nums}
+.st{display:flex;align-items:center;gap:6px;flex:none}.st button{width:48px;min-height:46px;margin:0;font-size:24px;padding:0}
+.st output{width:74px;text-align:center;font-weight:700}
+small{font-size:14px;color:#46543f}li{margin:5px 0}ol{padding-left:22px}
+</style></head><body>
+<header><h1>Zaunmesser</h1><div id="gps" role="status"></div></header>
+<svg id="map" role="img" aria-label="Gelaufene Strecke"></svg>
+<main>
+<p id="msg" class="msg" role="status" hidden></p>
+<section id="s0">
+<h2 style="margin-top:4px">Einmal ums Feld laufen</h2>
+<ol><li>An einer Ecke auf „Messung starten“ tippen und GPS erlauben.</li><li>Genau dort entlanglaufen, wo der Zaun hinkommt.</li><li>An jeder Ecke kurz auf „Ecke merken“ tippen. Das macht es genauer.</li><li>Zurück am Start auf „Fertig“ tippen.</li></ol>
+<p><small>Lass das Handy dabei an und die App offen. Gesperrt misst das iPhone nicht weiter.</small></p>
+<button class="m" id="start">Messung starten</button><button id="demo">Beispiel ansehen</button></section>
+<section id="s1" hidden>
+<div class="big" id="live">0 m</div><p id="home"></p>
+<button class="m" id="corner">Ecke merken</button>
+<div class="two"><button id="pause">Pause</button><button id="undo">Letzte Ecke weg</button></div>
+<button id="done">Fertig</button></section>
+<section id="s2" hidden>
+<div>Umfang <span id="dl"></span></div><div class="big" id="U"></div><p id="info"></p>
+<h2>Material</h2><div id="opts"></div><div id="mat"></div>
+<p><small id="note"></small></p>
+<button class="m" id="copy">Liste kopieren</button><button id="cont">Weiter messen</button>
+<button id="reset">Neue Messung</button></section>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i),KEY='zaunmesser1';
+const nf=(n,d=0)=>n.toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d});
+const fresh=()=>({mode:0,pts:[],demo:false,gap:false,o:{s:4.5,g:1,w:4,r:2,x:5}});
+let S=fresh();try{const v=JSON.parse(localStorage.getItem(KEY));if(v&&v.pts)S=v}catch{}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
+let watch=null,lock=null,last=null,hid=false,arm=false,armT;
+const say=t=>{$('msg').textContent=t||'';$('msg').hidden=!t};
+// Geometrie: lokale Ebene in Metern
+function xy(p){if(!p.length)return[];const k=Math.PI/180,R=6371008.8,a=p[0];return p.map(q=>({x:(q.lo-a.lo)*k*R*Math.cos(a.la*k),y:(q.la-a.la)*k*R,c:q.c}))}
+const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const len=(p,cl)=>{let s=0;for(let i=1;i<p.length;i++)s+=D(p[i-1],p[i]);return s+(cl&&p.length>1?D(p[p.length-1],p[0]):0)};
+function seg(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,l=dx*dx+dy*dy,t=l?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/l)):0;return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)}
+function dp(p,e){if(p.length<3)return p;let m=0,k=0;for(let i=1;i<p.length-1;i++){const d=seg(p[i],p[0],p[p.length-1]);if(d>m){m=d;k=i}}
+ return m<=e?[p[0],p[p.length-1]]:[...dp(p.slice(0,k+1),e).slice(0,-1),...dp(p.slice(k),e)]}
+// GPS-Zittern glätten; gemerkte Ecken bleiben immer stehen
+function smooth(p){let out=[],a=0;for(let i=1;i<p.length;i++)if(p[i].c||i===p.length-1){out.push(...dp(p.slice(a,i+1),3).slice(0,-1));a=i}if(p.length)out.push(p[p.length-1]);return out}
+// über den Start hinausgelaufene Meter abschneiden
+function trim(p){const T=len(p);let back=0,b=p.length-1,bd=p.length?D(p[b],p[0]):0;for(let i=p.length-1;i>0&&back<40&&T-back>T/2;i--){const d=D(p[i],p[0]);if(d<bd){bd=d;b=i}back+=D(p[i],p[i-1])}return p.slice(0,b+1)}
+function result(){const t=trim(xy(S.pts)),gap=t.length>1?D(t[t.length-1],t[0]):0;let q=t;
+ if(gap<12&&t.length>3&&!t[t.length-1].c)q=t.slice(0,-1); // Endpunkt = Start
+ q=smooth(q.concat({...t[0],c:1})).slice(0,-1);
+ let A=0;q.forEach((a,i)=>{const b=q[(i+1)%q.length];A+=a.x*b.y-b.x*a.y});return{q,U:len(q,true),A:Math.abs(A)/2,gap}}
+function material(U,o){const L=Math.max(0,U-o.g*o.w),f=1+o.x/100;const posts=Math.ceil(L/o.s-1e-9)+o.g;return{L,posts,buy:Math.ceil(posts*f-1e-9),wire:Math.ceil(L*o.r*f),iso:Math.ceil(posts*o.r*f-1e-9)}}
+function draw(){const m=$('map'),w=m.clientWidth,h=m.clientHeight;const closed=S.mode===3,p=S.pts.length?(closed?result().q:xy(S.pts)):[];
+ if(!p.length){m.innerHTML=`<path d="M${w*.2} ${h*.3}L${w*.72} ${h*.2}L${w*.84} ${h*.72}L${w*.3} ${h*.82}Z" fill="#4b8440" stroke="#f4c430" stroke-width="4" stroke-dasharray="2 12" stroke-linecap="round"/>`;return}
+ const X=p.map(a=>a.x),Y=p.map(a=>a.y),x0=Math.min(...X),x1=Math.max(...X),y0=Math.min(...Y),y1=Math.max(...Y),k=Math.min((w-60)/Math.max(x1-x0,30),(h-60)/Math.max(y1-y0,30));
+ const P=a=>[w/2+(a.x-(x0+x1)/2)*k,h/2-(a.y-(y0+y1)/2)*k],f=p.map(P),e=f[f.length-1];
+ m.innerHTML=`<path d="M${f.map(a=>a.map(n=>n.toFixed(1)).join(' ')).join('L')}${closed?'Z':''}" fill="${closed?'#4b8440':'none'}" stroke="#f4c430" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>`+p.map((a,i)=>a.c?`<circle cx="${f[i][0]}" cy="${f[i][1]}" r="7" fill="#fff"/>`:'').join('')+`<circle cx="${f[0][0]}" cy="${f[0][1]}" r="9" fill="#fff" stroke="#14210f" stroke-width="3"/><text x="${f[0][0]}" y="${f[0][1]-15}" text-anchor="middle" fill="#fff" font-size="15" font-weight="700">Start</text>`+(closed?'':`<circle cx="${e[0]}" cy="${e[1]}" r="8" fill="#e2401b" stroke="#fff" stroke-width="3"/>`)}
+const OPT=[['s','Pfostenabstand',3,6,.5,v=>nf(v,1)+' m'],['g','Anzahl Tore',0,6,1,v=>nf(v)],['w','Torbreite',1,8,.5,v=>nf(v,1)+' m'],['r','Reihen Litze/Draht',1,6,1,v=>nf(v)],['x','Reserve',0,20,5,v=>nf(v)+' %']];
+$('opts').innerHTML=OPT.map(o=>`<div class="row"><span>${o[1]}</span><span class="st"><button data-k="${o[0]}" data-d="-1" aria-label="${o[1]} weniger">−</button><output id="o-${o[0]}"></output><button data-k="${o[0]}" data-d="1" aria-label="${o[1]} mehr">+</button></span></div>`).join('');
+$('opts').onclick=e=>{const b=e.target.closest('button');if(!b)return;const o=OPT.find(a=>a[0]===b.dataset.k);S.o[o[0]]=Math.min(o[3],Math.max(o[2],S.o[o[0]]+b.dataset.d*o[4]));save();render()};
+function lines(){const r=result(),m=material(r.U,S.o);return{r,m,l:[['Zaunlänge ohne Tore',nf(m.L)+' m'],['Pfosten nötig',nf(m.posts)],['Pfosten bestellen',nf(m.buy)],['Litze/Draht',nf(m.wire)+' m'],['Isolatoren',nf(m.iso)]]}}
+function render(){const m=S.mode;$('s0').hidden=m!==0;$('s1').hidden=m!==1&&m!==2;$('s2').hidden=m!==3;
+ if(m===1||m===2){const p=xy(S.pts),d=len(smooth(p));$('live').textContent=nf(d)+' m';const n=S.pts.filter(q=>q.c).length,h=p.length?D(p[p.length-1],p[0]):0;
+  $('home').textContent=!p.length?'Warte auf genaues GPS. Bleib kurz stehen.':(d>60&&h<12?'Du bist wieder am Start, tippe auf „Fertig“.':nf(h)+' m Luftlinie bis zum Start')+' · Ecken: '+n;
+  $('pause').textContent=m===2?'Weiter':'Pause';$('corner').disabled=m===2;$('undo').disabled=!n}
+ if(m===3){const{r,m:q,l}=lines();$('dl').textContent=S.demo?'(Beispiel, keine echte Messung)':'';$('U').textContent=nf(r.U)+' m';
+  $('info').textContent='Fläche etwa '+nf(r.A/1e4,2)+' ha'+(r.gap>=12?'. Achtung: Vom letzten Punkt zum Start fehlten '+nf(r.gap)+' m, die habe ich gerade verbunden.':'.');
+  OPT.forEach(o=>$('o-'+o[0]).textContent=o[5](S.o[o[0]]));
+  $('mat').innerHTML=l.map(a=>`<div class="row"><span>${a[0]}</span><b>${a[1]}</b></div>`).join('');
+  $('note').textContent='Reserve ist bei „bestellen“, Litze und Isolatoren drin. Streben für Ecken und Tore kommen extra dazu. Handy-GPS liegt ein paar Meter daneben, runde beim Bestellen lieber auf.';$('cont').hidden=S.demo}
+ draw()}
+function fix(g){const c=g.coords;last={la:c.latitude,lo:c.longitude,a:c.accuracy,t:Date.now()};$('gps').textContent='GPS ±'+nf(c.accuracy)+' m';
+ if(S.mode!==1)return;if(c.accuracy>20){if(!S.pts.length)$('home').textContent='GPS noch zu ungenau. Bleib kurz unter freiem Himmel stehen.';return}
+ if(S.pts.length){const p=xy([S.pts[S.pts.length-1],last]);if(D(p[0],p[1])<Math.max(4,c.accuracy*.5))return}
+ S.pts.push({la:last.la,lo:last.lo,...(S.pts.length?{}:{c:1})});save();render()}
+function err(e){$('gps').textContent='Kein GPS';if(e.code===1){stop();if(S.mode===1)S.mode=S.pts.length?2:0;save();render();say('GPS ist gesperrt. Einstellungen → Datenschutz & Sicherheit → Ortungsdienste → Safari-Websites: „Beim Verwenden“ und „Genauer Standort“ an. Dann Seite neu laden.')}else say('Gerade kein GPS-Signal. Ich versuche es weiter.')}
+async function wake(){try{lock=await navigator.wakeLock.request('screen')}catch{}}
+function go(){if(!navigator.geolocation)return say('Dieses Gerät gibt kein GPS frei.');stop();S.mode=1;save();say('');$('gps').textContent='Suche GPS …';render();watch=navigator.geolocation.watchPosition(g=>{if(!$('msg').hidden&&$('msg').textContent.startsWith('Gerade'))say('');fix(g)},err,{enableHighAccuracy:true,maximumAge:0,timeout:20000});wake()}
+function stop(){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;try{lock&&lock.release()}catch{}lock=null}
+$('start').onclick=()=>{const o=S.o;S=fresh();S.o=o;go()};
+$('corner').onclick=()=>{if(!last||Date.now()-last.t>10000||last.a>20)return say('GPS ist gerade zu ungenau. Bleib kurz stehen und tippe nochmal.');
+ const n=S.pts[S.pts.length-1];if(n){const p=xy([n,last]);if(D(p[0],p[1])<4){if(n.c)return say('Diese Ecke ist schon gemerkt.');n.la=last.la;n.lo=last.lo;n.c=1}else S.pts.push({la:last.la,lo:last.lo,c:1})}else S.pts.push({la:last.la,lo:last.lo,c:1});save();say('Ecke gemerkt.');render()};
+$('undo').onclick=()=>{for(let i=S.pts.length-1;i>=0;i--)if(S.pts[i].c){delete S.pts[i].c;break}save();say('Letzte Ecke entfernt.');render()};
+$('pause').onclick=()=>{if(S.mode===2)go();else{stop();S.mode=2;save();say('Pause. Lauf am besten von genau hier weiter.');render()}};
+$('done').onclick=()=>{if(S.pts.length<3)return say('Noch zu wenig Strecke. Lauf erst einmal ums Feld.');stop();S.mode=3;save();say('');render();scrollTo(0,0)};
+$('cont').onclick=go;
+$('reset').onclick=()=>{if(!arm){arm=true;$('reset').textContent='Wirklich löschen? Nochmal tippen';armT=setTimeout(()=>{arm=false;$('reset').textContent='Neue Messung'},4000);return}clearTimeout(armT);arm=false;$('reset').textContent='Neue Messung';const o=S.o;S=fresh();S.o=o;save();say('');$('gps').textContent='';render();scrollTo(0,0)};
+$('copy').onclick=async()=>{const{r,l}=lines(),t=['Zaunmaterial'+(S.demo?' (BEISPIEL)':''),'Umfang: '+nf(r.U)+' m','Pfostenabstand: '+nf(S.o.s,1)+' m','Tore: '+S.o.g+(S.o.g?' à '+nf(S.o.w,1)+' m':''),...l.map(a=>a.join(': ')),'Reserve: '+S.o.x+' %'].join('\n');try{await navigator.clipboard.writeText(t);$('copy').textContent='Kopiert';setTimeout(()=>$('copy').textContent='Liste kopieren',2000)}catch{say(t)}};
+$('demo').onclick=()=>{const o=S.o;S=fresh();S.o=o;S.demo=true;const c=[[0,0],[150,10],[170,100],[20,110]];c.forEach((a,i)=>{const b=c[(i+1)%4],n=Math.round(Math.hypot(b[0]-a[0],b[1]-a[1])/6);for(let j=0;j<n;j++){const z=j?Math.sin(j*2.3+i)*1.8:0,x=a[0]+(b[0]-a[0])*j/n+z,y=a[1]+(b[1]-a[1])*j/n-z;S.pts.push({la:52+y/111195,lo:9+x/(111195*Math.cos(52*Math.PI/180)),...(j?{}:{c:1})})}});S.mode=3;save();render();scrollTo(0,0)};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){hid=S.mode===1;return}if(S.mode===1){wake();if(hid)say('Die App war kurz im Hintergrund. Was du in der Zeit gelaufen bist, fehlt und wird gerade verbunden.')}});
+addEventListener('resize',draw);
+if(S.mode===1)S.mode=2;render();if(S.mode===2)say('Deine Messung ist noch da. Tippe auf „Weiter“.');
+if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script></body></html>
